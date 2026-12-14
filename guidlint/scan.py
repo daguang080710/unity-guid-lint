@@ -4,6 +4,14 @@ import os
 import re
 
 META_GUID = re.compile(r'^guid:\s*([0-9a-fA-F]{32})\s*$', re.MULTILINE)
+REF_GUID = re.compile(r'guid:\s*([0-9a-fA-F]{32})')
+
+# Text assets that can hold a {fileID: ..., guid: ..., type: ...} reference.
+REFERENCE_EXTS = (
+    '.unity', '.prefab', '.asset', '.mat', '.controller', '.anim',
+    '.overridecontroller', '.mask', '.playable', '.physicmaterial',
+    '.shadervariants', '.guiskin', '.lighting',
+)
 
 # Folders Unity or git regenerates. Walking them is slow and finds nothing
 # useful: Library/PackageCache is a copy of the package cache, not your project.
@@ -34,3 +42,36 @@ def declared_guids(root):
             if guid:
                 out[guid] = path
     return out
+
+
+def iter_references(root):
+    """Yield (guid, path, line number) for every reference in a text asset."""
+    for path in iter_files(root):
+        low = path.lower()
+        if low.endswith('.meta') or not low.endswith(REFERENCE_EXTS):
+            continue
+        with open(path, 'r', encoding='utf-8', errors='replace') as fh:
+            for lineno, line in enumerate(fh, 1):
+                for m in REF_GUID.finditer(line):
+                    yield m.group(1).lower(), path, lineno
+
+
+class Result(object):
+    def __init__(self, declared, references, files, missing):
+        self.declared = declared      # guids declared by .meta files
+        self.references = references  # references looked at
+        self.files = files            # asset files that had references
+        self.missing = missing        # {guid: [(path, lineno), ...]}
+
+
+def scan(root):
+    declared = declared_guids(root)
+    total = 0
+    seen_files = set()
+    missing = {}
+    for guid, path, lineno in iter_references(root):
+        total += 1
+        seen_files.add(path)
+        if guid not in declared:
+            missing.setdefault(guid, []).append((path, lineno))
+    return Result(len(declared), total, len(seen_files), missing)
